@@ -162,51 +162,62 @@ function getStream(){
   if(Rec.stream&&Rec.stream.getTracks().every(function(t){return t.readyState==="live"}))return Promise.resolve(Rec.stream);
   return navigator.mediaDevices.getUserMedia({audio:true}).then(function(s){Rec.stream=s;return s});
 }
-function recStart(){
-  Rec.on=true;Rec.said="";Rec.chunks=[];Rec.err="";Rec.merr="";Rec.t0=Date.now();Rec.mr=null;
-  var tr=false;
-  if(DICT){try{DICT.start().catch(function(){Rec.err="dictation"});tr=true}catch(e){Rec.err="dictation"}}
-  else if(SRC){
-    try{
-      var s=new SRC();s.lang="en-US";s.continuous=true;s.interimResults=true;
-      s.onresult=function(e){var t="";for(var k=0;k<e.results.length;k++)t+=e.results[k][0].transcript+" ";Rec.said=t};
-      s.onerror=function(e){Rec.err=e.error||"error"};
-      s.start();Rec.sr=s;tr=true;
-    }catch(e){Rec.sr=null;Rec.err="start"}
+function recStart(mode){
+  Rec.on=true;Rec.mode=mode;Rec.ready=false;Rec.said="";Rec.chunks=[];Rec.err="";Rec.merr="";Rec.t0=Date.now();Rec.mr=null;
+  if(mode==="stt"){
+    var tr=false;
+    if(DICT){try{DICT.start().catch(function(){Rec.err="dictation"});tr=true}catch(e){Rec.err="dictation"}}
+    else if(SRC){
+      try{
+        var s=new SRC();s.lang="en-US";s.continuous=true;s.interimResults=true;
+        s.onresult=function(e){var t="";for(var k=0;k<e.results.length;k++)t+=e.results[k][0].transcript+" ";Rec.said=t};
+        s.onerror=function(e){Rec.err=e.error||"error"};
+        s.start();Rec.sr=s;tr=true;
+      }catch(e){Rec.sr=null;Rec.err="start"}
+    }
+    Rec.ready=tr;
+    return tr;
   }
-  if(navigator.mediaDevices&&window.MediaRecorder){
-    getStream().then(function(st){
-      if(!Rec.on)return;
-      var m=new MediaRecorder(st);
-      m.ondataavailable=function(e){if(e.data&&e.data.size)Rec.chunks.push(e.data)};
-      m.start();Rec.mr=m;
-    }).catch(function(e){Rec.merr=(e&&e.name)||"error";m3("録音できません（"+Rec.merr+"）。マイクの許可を確認してください。")});
-  }else Rec.merr="unsupported";
-  return tr;
+  if(!(navigator.mediaDevices&&window.MediaRecorder)){Rec.merr="unsupported";return false}
+  navigator.mediaDevices.getUserMedia({audio:true}).then(function(st){
+    Rec.stream=st;
+    if(!Rec.on){relMic();return}
+    var m=new MediaRecorder(st);
+    m.ondataavailable=function(e){if(e.data&&e.data.size)Rec.chunks.push(e.data)};
+    m.start(250);Rec.mr=m;Rec.ready=true;render();
+    m3("録音中です。英語を声に出してください。終わったらもう一度ボタンを押します。");
+  }).catch(function(e){
+    Rec.merr=(e&&e.name)||"error";Rec.on=false;Rec.ready=false;relMic();render();
+    m3("録音できません（"+Rec.merr+"）。マイクの許可を確認してください。");
+  });
+  return true;
 }
 function recStop(cb){
   Rec.on=false;Rec.busy=true;
-  var secs=Math.max(1,(Date.now()-Rec.t0)/1000),p=[],m=Rec.mr,url=null;Rec.mr=null;
-  if(DICT)p.push(Promise.resolve(DICT.stop()).catch(function(){}));
+  var secs=Math.max(1,(Date.now()-Rec.t0)/1000),p=[],m=Rec.mr,url=null,mode=Rec.mode;Rec.mr=null;
+  if(DICT&&mode==="stt")p.push(Promise.resolve(DICT.stop()).catch(function(){}));
   try{if(Rec.sr){Rec.sr.stop();Rec.sr=null}}catch(e){}
   if(m&&m.state==="recording")p.push(new Promise(function(ok){
     m.onstop=function(){if(Rec.chunks.length)url=URL.createObjectURL(new Blob(Rec.chunks,{type:m.mimeType||"audio/mp4"}));ok()};
     try{m.stop()}catch(e){ok()}
   }));
   Promise.all(p).then(function(){setTimeout(function(){
-    Rec.busy=false;cb({url:url,text:Rec.said.trim(),secs:secs,err:Rec.err,merr:Rec.merr});
+    relMic();Rec.busy=false;cb({url:url,text:Rec.said.trim(),secs:secs,err:Rec.err,merr:Rec.merr,mode:mode});
   },500)});
 }
 function m3(t){var m=$("msg3");if(m)m.textContent=t}
-function doRec(ctx){
+function doRec(ctx,mode){
   if(Rec.busy)return;
   if(Rec.on){
+    if(Rec.mode==="audio"&&!Rec.ready)return;
     recStop(function(r){r.ctx=ctx;R=r;fbText="";if(ctx==="sp"&&r.text)stats(true);render()});
     render();m3("処理中…");return;
   }
   R=null;fbText="";
-  var tr=recStart();render();
-  m3(tr?"録音中です。英語を声に出してください。終わったらもう一度ボタンを押します。":"録音中です（この環境では文字起こしできないため、採点は出ません）。");
+  var ok=recStart(mode);
+  if(!ok){Rec.on=false;render();m3(mode==="stt"?"この環境では音声認識が使えません。入力欄のキーボード音声入力をお使いください。":"この環境では録音に対応していません。");return}
+  render();
+  m3(mode==="stt"?"聞き取り中です。英語を声に出してください。終わったらもう一度ボタンを押します。":"マイクを準備中です（許可を求められたら「許可」を押してください）。");
 }
 
 /* ---- scoring & feedback ---- */
@@ -234,8 +245,10 @@ function showFb(){
     }
     if(SAMPLE)h+='<div class="row"><button class="b" id="ai">🤖 AIにコメントをもらう</button></div><div id="aiout" style="white-space:pre-wrap;font-size:14px">'+esc(fbText)+'</div>';
     h+='<div class="note">※ 録音そのものではなく、音声認識の結果と模範文を比べています。認識ミスの影響を受けることがあります。</div></div>';
+  }else if(R.mode==="audio"){
+    h+=(R.url?'<div class="note">※ 聞き直し用の録音です。採点するには「📝 話して採点」を使ってください。</div>':'<div class="res">録音データが空でした。'+(R.merr?" 録音エラー: "+esc(R.merr)+"。":"")+'</div>');
   }else if(!R.typed){
-    h+='<div class="res">声が文字として認識できませんでした。'+(R.err?" 認識エラー: "+esc(R.err)+"。":"")+(R.merr?" 録音エラー: "+esc(R.merr)+"。":"")+(!R.url&&!R.merr?" 録音データが空でした。":"")+'</div>';
+    h+='<div class="res">声が文字として認識できませんでした。'+(R.err?" 認識エラー: "+esc(R.err)+"。":"")+(R.merr?" 録音エラー: "+esc(R.merr)+"。":"")+""+'</div>';
   }
   o.innerHTML=h;var b=$("ai");if(b)b.onclick=askAI;
 }
@@ -269,9 +282,24 @@ function done5(k){
   $('again5').onclick=function(){rs[k]=0;R=null;render()};
   $('fr').onclick=function(){fresh()};
 }
+var spLang='ja';try{spLang=localStorage.getItem('shadospi_sl')||'ja'}catch(e){}
+if(['ja','en','both'].indexOf(spLang)<0)spLang='ja';
+function spHead(q){
+  var o=[['ja','日本語'],['en','English'],['both','両方']],h='<div class="row" style="margin:6px 0 0">';
+  o.forEach(function(x){h+='<button class="b'+(spLang===x[0]?' on':'')+'" data-sl="'+x[0]+'" style="padding:6px;font-size:12px;min-width:0">'+x[1]+'</button>'});
+  h+='</div><div class="note" style="margin:2px 0 0">問題文の表示</div>';
+  if(spLang==='en')return h+'<div class="en" style="font-size:20px">'+esc(q.en)+'</div><div class="ja">英文を見て、声に出して言ってみましょう（音読）</div>';
+  if(spLang==='both')return h+'<div class="en" style="font-size:20px;min-height:0">'+esc(q.ja)+'</div><div class="ja" style="color:var(--tx)">'+esc(q.en)+'</div><div class="ja">英文を見て声に出してみましょう</div>';
+  return h+'<div class="en" style="font-size:20px">'+esc(q.ja)+'</div><div class="ja">英語で言ってみましょう（日本語を英訳して話す）</div>';
+}
 /* ---- UI ---- */
 function goTab(n){if(Rec.on||Rec.busy)return;tab=n;R=null;relMic();render()}
-function recLabel(){return Rec.busy?"処理中…":(Rec.on?"⏹ 録音を止める":"🎙 録音する")}
+function recBtns(){
+  var a=Rec.busy?"処理中…":(Rec.on&&Rec.mode==="audio"?(Rec.ready?"⏹ 止める":"準備中…"):"🎙 録音して聞き直す");
+  var t=Rec.busy?"処理中…":(Rec.on&&Rec.mode==="stt"?"⏹ 止めて採点":"📝 話して採点");
+  var da=Rec.busy||(Rec.on&&Rec.mode!=="audio"),dt=Rec.busy||(Rec.on&&Rec.mode!=="stt");
+  return '<div class="row"><button class="b" id="recA"'+(da?" disabled":"")+'>'+a+'</button><button class="b p" id="recS"'+(dt?" disabled":"")+'>'+t+'</button></div><div class="note">🎙 自分の声を録音して聞き直す ／ 📝 音声認識で採点（iPhoneでは同時にできないため分けています）</div>'
+}
 function render(){
   renderLv();
   $("t1").className="tab"+(tab===1?" on":"");$("t2").className="tab"+(tab===2?" on":"");
@@ -286,27 +314,28 @@ function render(){
     '<div class="step">② 聞く → ③ 少し遅れて声に出す</div>'+
     '<button class="b p big" id="play">▶ 音声を再生</button><div class="note" id="msg">音が出ない場合は、マナーモードを解除して音量を確認してください。</div>'+
     '<div class="row"><button class="b" id="tg">'+(hide?"👁 英文を表示":"🙈 英文を隠す")+'</button></div>'+
-    '<div class="step">④ 録音して聞き直す・フィードバック</div><button class="b big" id="rec"'+(Rec.busy?" disabled":"")+'>'+recLabel()+'</button><div class="note" id="msg3"></div><div id="fb"></div>'+
+    '<div class="step">④ 録音して聞き直す・フィードバック</div>'+recBtns()+'<div class="note" id="msg3"></div><div id="fb"></div>'+
     '<div class="step">⑤ 言えましたか？</div><div class="row"><button class="b" id="again">もう一度聞く</button><button class="b p" id="done">言えた！次へ</button></div></div>';
     v.querySelectorAll("[data-r]").forEach(function(b){b.onclick=function(){rate=parseFloat(b.dataset.r);if(!Rec.on&&!Rec.busy)render()}});
     $("play").onclick=function(){speak(s.en)};
     $("again").onclick=function(){speak(s.en)};
     $("tg").onclick=function(){hide=!hide;if(!Rec.on&&!Rec.busy)render()};
-    $("rec").onclick=function(){doRec("sh")};
+    $("recA").onclick=function(){doRec("sh","audio")};$("recS").onclick=function(){doRec("sh","stt")};
     $("done").onclick=function(){if(Rec.on||Rec.busy)return;stats(true);i=(i+1)%SHp.length;rs.sh++;R=null;fbText="";render()};
   }else{
     if(rs.sp>=N){done5('sp');return}
     var q=SPp[j];
     v.innerHTML='<div class="card"><div class="cnt">'+(rs.sp+1)+" / "+N+'</div>'+
-    '<div class="en" style="font-size:20px">'+esc(q.ja)+'</div><div class="ja">英語で言ってみましょう（日本語を英訳して話す）</div>'+
-    '<button class="b p big" id="rec"'+(Rec.busy?" disabled":"")+'>'+(Rec.busy?"処理中…":(Rec.on?"⏹ 止めて採点":"🎙 話して録音"))+'</button>'+
+    spHead(q)+
+    recBtns()+
     '<div class="note" id="msg3"></div><div id="fb"></div>'+
     '<div class="step">マイクが使えない場合は、入力欄でキーボードの🎤（音声入力）か文字入力 → 「採点する」</div>'+
     '<textarea id="ta" rows="2" placeholder="Type your answer in English">'+esc(R&&R.typed?R.text:"")+'</textarea>'+
     '<div class="row"><button class="b" id="chk">採点する</button><button class="b" id="model">模範解答を聞く</button></div>'+
     '<div class="note" id="msg"></div>'+
     '<div class="row"><button class="b" id="next">次の問題 ▶</button></div></div>';
-    $("rec").onclick=function(){doRec("sp")};
+    $("recA").onclick=function(){doRec("sp","audio")};$("recS").onclick=function(){doRec("sp","stt")};
+    v.querySelectorAll("[data-sl]").forEach(function(b){b.onclick=function(){if(Rec.on||Rec.busy)return;spLang=b.dataset.sl;try{localStorage.setItem('shadospi_sl',spLang)}catch(e){}render()}});
     $("chk").onclick=function(){if(Rec.on||Rec.busy)return;var t=$("ta").value.trim();if(!t)return;R={ctx:"sp",typed:true,text:t};fbText="";stats(true);render()};
     $("model").onclick=function(){speak(q.en)};
     $("next").onclick=function(){if(Rec.on||Rec.busy)return;j=(j+1)%SPp.length;rs.sp++;R=null;fbText="";render()};
