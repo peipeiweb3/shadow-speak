@@ -51,7 +51,8 @@ textarea{width:100%;border:1px solid var(--bd);border-radius:12px;padding:10px;b
     <div class="stat"><b id="sStreak">0</b><span>連続日数</span></div>
   </div>
   <div class="src" id="src"></div>
-  <button class="b" id="rf" style="width:100%;flex:none;padding:8px;font-size:13px;margin-bottom:10px">🔄 新しい例文に入れ替える</button>
+  <button class="b" id="rf" style="width:100%;flex:none;padding:8px;font-size:13px;margin-bottom:6px">🔄 新しい例文に入れ替える</button>
+  <div class="row" style="margin:0 0 10px"><button class="b" id="pv" style="padding:8px;font-size:13px">◀ 前の英文</button><button class="b" id="nx" style="padding:8px;font-size:13px">次の英文 ▶</button></div>
   <div class="src" style="margin-bottom:4px">TOEICスコアの目安（文の長さで難易度を調整しています）</div>
   <div class="lv" id="lv"></div>
   <div class="tabs">
@@ -94,7 +95,7 @@ SP0,
 ]};
 var DATA=null;
 var KW=["I","you","we","they","he","she","it","this","that","the","can","could","will","would","have","what","where","when","how","why","please","like","want","need","go","make","know","think","help","work","time","day","good","very"];
-var SHp=shuf(BI.sh[lv].slice()),SPp=shuf(BI.sp[lv].slice()),shN=0,spN=0,srcErr='',tok={sh:0,sp:0},rs={sh:0,sp:0},N=5;
+var SHp=shuf(BI.sh[lv].slice()),SPp=shuf(BI.sp[lv].slice()),shN=0,spN=0,srcErr='',tok={sh:0,sp:0},rs={sh:0,sp:0},cb={sh:0,sp:0},N=5;
 var tab=1,i=0,j=0,rate=0.85,hide=false,R=null,fbText="",DICT=null,SAMPLE=null;
 var Rec={on:false,busy:false,keep:false,stream:null,mr:null,chunks:[],sr:null,said:"",t0:0,err:"",merr:""};
 var SRC=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -137,12 +138,12 @@ function loadPool(kind,fresh){
       if(my!==tok[kind])return null;var add=0;
       (jd.data||[]).forEach(function(s){var t=(s.translations||[])[0];if(!t||seen[s.text])return;seen[s.text]=1;got.push({en:s.text,ja:t.text});add++});
       setN();saveC();
-      if(first&&got.length>=30){first=false;if(kind==="sh"){SHp=got;i=0}else{SPp=got;j=0}if(!Rec.on&&!Rec.busy)render()}
+      if(first&&got.length>=30){first=false;if(kind==="sh"){SHp=got;i=0;cb.sh=0;rs.sh=0}else{SPp=got;j=0;cb.sp=0;rs.sp=0}if(!Rec.on&&!Rec.busy)render()}
       status();
       return add?step():null;
     });
   }
-  if(got.length>=30){first=false;setN();if(kind==="sh"){SHp=shuf(got);i=0}else{SPp=shuf(got);j=0}status()}
+  if(got.length>=30){first=false;setN();if(kind==="sh"){SHp=shuf(got);i=0;cb.sh=0;rs.sh=0}else{SPp=shuf(got);j=0;cb.sp=0;rs.sp=0}status()}
   var p;try{p=step()}catch(e){srcErr="fetch非対応";status();return}
   if(p)p.catch(function(e){if(my!==tok[kind])return;srcErr=(e&&e.message)||"通信エラー";status()});
 }
@@ -278,7 +279,7 @@ function shuf(a){for(var k=a.length-1;k>0;k--){var m=Math.floor(Math.random()*(k
 function fresh(keep){
   var h=!keep;
   SHp=shuf((h&&SHp.length>=30?SHp:BI.sh[lv]).slice());SPp=shuf((h&&SPp.length>=30?SPp:BI.sp[lv]).slice());
-  i=0;j=0;rs.sh=0;rs.sp=0;R=null;fbText='';shN=0;spN=0;srcErr='';
+  i=0;j=0;rs.sh=0;rs.sp=0;cb.sh=0;cb.sp=0;R=null;fbText='';shN=0;spN=0;srcErr='';
   render();status();loadPool('sh',h);loadPool('sp',h);
 }
 function renderLv(){
@@ -290,7 +291,7 @@ function renderLv(){
 function done5(k){
   var v=$('view');
   v.innerHTML='<div class="card" style="text-align:center"><div style="font-size:40px">🎉</div><div class="en" style="min-height:0">'+N+'問完了！</div><div class="ja">'+(k==='sh'?'シャドーイング':'スピーキング')+'を'+N+'問やり切りました。</div><button class="b p big" id="again5">次の'+N+'問へ</button><div class="row"><button class="b" id="fr">🔄 新しい例文に入れ替える</button></div></div>';
-  $('again5').onclick=function(){rs[k]=0;R=null;render()};
+  $('again5').onclick=function(){cb[k]=(cb[k]+N)%(k==='sh'?SHp.length:SPp.length);rs[k]=0;if(k==='sh')i=cb.sh;else j=cb.sp;R=null;render()};
   $('fr').onclick=function(){fresh()};
 }
 var spLang='ja';try{spLang=localStorage.getItem('shadospi_sl')||'ja'}catch(e){}
@@ -451,6 +452,8 @@ function recBtns(){
 }
 function render(){
   renderLv();
+  var kk=tab===1?'sh':'sp',lock=Rec.on||Rec.busy;
+  $("pv").disabled=lock||rs[kk]<=0;$("nx").disabled=lock||rs[kk]>=N-1;
   $("t1").className="tab"+(tab===1?" on":"");$("t2").className="tab"+(tab===2?" on":"");
   var v=$("view");
   if(tab===1){
@@ -470,7 +473,7 @@ function render(){
     $("again").onclick=function(){speak(s.en)};
     $("tg").onclick=function(){hide=!hide;if(!Rec.on&&!Rec.busy)render()};
     $("mcon").onclick=micConnect;$("mrel").onclick=micRelease;$("sim1").onclick=simStart;$("sim2").onclick=simStop;plBind();
-    $("done").onclick=function(){if(Rec.on||Rec.busy)return;stats(true);i=(i+1)%SHp.length;rs.sh++;R=null;fbText="";render()};
+    $("done").onclick=function(){if(Rec.on||Rec.busy)return;stats(true);rs.sh++;if(rs.sh<N)i=(cb.sh+rs.sh)%SHp.length;R=null;fbText="";render()};
   }else{
     if(rs.sp>=N){done5('sp');return}
     var q=SPp[j];
@@ -487,13 +490,22 @@ function render(){
     v.querySelectorAll("[data-sl]").forEach(function(b){b.onclick=function(){if(Rec.on||Rec.busy)return;spLang=b.dataset.sl;try{localStorage.setItem('shadospi_sl',spLang)}catch(e){}render()}});
     $("chk").onclick=function(){if(Rec.on||Rec.busy)return;var t=$("ta").value.trim();if(!t)return;R={ctx:"sp",typed:true,text:t};fbText="";stats(true);render()};
     $("model").onclick=function(){speak(q.en)};
-    $("next").onclick=function(){if(Rec.on||Rec.busy)return;j=(j+1)%SPp.length;rs.sp++;R=null;fbText="";render()};
+    $("next").onclick=function(){if(Rec.on||Rec.busy)return;rs.sp++;if(rs.sp<N)j=(cb.sp+rs.sp)%SPp.length;R=null;fbText="";render()};
   }
   showFb();
 }
 $("t1").onclick=function(){goTab(1)};
 $("t2").onclick=function(){goTab(2)};
 $("rf").onclick=function(){if(!Rec.on&&!Rec.busy)fresh()};
+function stepQ(d){
+  if(Rec.on||Rec.busy)return;
+  try{speechSynthesis.cancel()}catch(e){}
+  var k=tab===1?'sh':'sp';if(rs[k]>=N)rs[k]=N-1;
+  var nr=rs[k]+d;if(nr<0||nr>N-1){R=null;fbText='';render();return}
+  rs[k]=nr;if(tab===1)i=(cb.sh+nr)%SHp.length;else j=(cb.sp+nr)%SPp.length;
+  R=null;fbText='';render();
+}
+$("pv").onclick=function(){stepQ(-1)};$("nx").onclick=function(){stepQ(1)};
 document.addEventListener("visibilitychange",function(){if(document.hidden&&!Rec.on&&!Rec.busy&&!Rec.keep)relMic()});
 stats(false);render();status();
 fetch("sentences.json",{cache:"no-cache"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null}).then(function(d){DATA=d;loadPool("sh");loadPool("sp")});
