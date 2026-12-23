@@ -39,6 +39,7 @@ button:disabled{opacity:.5}
 .w-ok{color:var(--ok)}.w-ng{color:var(--ng);text-decoration:underline}
 textarea{width:100%;border:1px solid var(--bd);border-radius:12px;padding:10px;background:var(--bg);color:var(--tx);font-size:16px;font-family:inherit}
 .note{font-size:12px;color:var(--sub);margin-top:8px}
+.hl{background:rgba(250,204,21,.4);border-radius:4px;padding:1px 3px}
 .foot{font-size:11px;color:var(--sub);text-align:center;margin-top:16px}
 </style>
 </head>
@@ -97,6 +98,7 @@ var SHp=shuf(BI.sh[lv].slice()),SPp=shuf(BI.sp[lv].slice()),shN=0,spN=0,srcErr='
 var tab=1,i=0,j=0,rate=0.85,hide=false,R=null,fbText="",DICT=null,SAMPLE=null;
 var Rec={on:false,busy:false,keep:false,stream:null,mr:null,chunks:[],sr:null,said:"",t0:0,err:"",merr:""};
 var SRC=window.SpeechRecognition||window.webkitSpeechRecognition;
+var IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 var $=function(id){return document.getElementById(id)};
 function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;")}
 function norm(s){return s.toLowerCase().replace(/[’']/g,"").replace(/[^a-z0-9\s]/g,"").split(/\s+/).filter(Boolean)}
@@ -205,11 +207,11 @@ function recStop(cb){
   if(DICT&&mode==="stt")p.push(Promise.resolve(DICT.stop()).catch(function(){}));
   try{if(Rec.sr){Rec.sr.stop();Rec.sr=null}}catch(e){}
   if(m&&m.state==="recording")p.push(new Promise(function(ok){
-    m.onstop=function(){if(Rec.chunks.length)url=URL.createObjectURL(new Blob(Rec.chunks,{type:m.mimeType||"audio/mp4"}));ok()};
+    m.onstop=function(){Rec.lastMime=m.mimeType;if(Rec.chunks.length)url=URL.createObjectURL(new Blob(Rec.chunks,{type:m.mimeType||"audio/mp4"}));ok()};
     try{m.stop()}catch(e){ok()}
   }));
   Promise.all(p).then(function(){setTimeout(function(){
-    if(!Rec.keep)relMic();Rec.busy=false;cb({url:url,text:Rec.said.trim(),secs:secs,err:Rec.err,merr:Rec.merr,mode:mode});
+    if(!Rec.keep)relMic();Rec.busy=false;cb({url:url,text:Rec.said.trim(),secs:secs,err:Rec.err,merr:Rec.merr,mode:mode,mime:Rec.lastMime});
   },500)});
 }
 function m3(t){var m=$("msg3");if(m)m.textContent=t}
@@ -239,7 +241,7 @@ function showFb(){
   var o=$("fb");if(!o||!R)return;
   var model=(tab===1?SHp[i]:SPp[j]).en,h="";
   if(R.url)h+='<div class="step">あなたの録音（お手本と聞き比べ）</div><audio controls playsinline src="'+R.url+'" style="width:100%"></audio>';
-  if(R.text){
+  if(R.mode==="sim"){h+=simHtml(R)}else if(R.text){
     var r=score(model,R.text),sd=norm(R.text),mset={};norm(model).forEach(function(w){mset[w]=1});
     var extra=sd.filter(function(w){return !mset[w]}).join(", ");
     h+='<div class="res"><div class="score">'+r.pct+'<small style="font-size:14px"> 点（一致率）</small></div>'+
@@ -252,7 +254,7 @@ function showFb(){
     }
     if(SAMPLE)h+='<div class="row"><button class="b" id="ai">🤖 AIにコメントをもらう</button></div><div id="aiout" style="white-space:pre-wrap;font-size:14px">'+esc(fbText)+'</div>';
     h+='<div class="note">※ 録音そのものではなく、音声認識の結果と模範文を比べています。認識ミスの影響を受けることがあります。</div></div>';
-  }else if(R.mode==="sim"){h+=simHtml(R)}else if(R.mode==="audio"){
+  }else if(R.mode==="audio"){
     h+=(R.url?'<div class="note">※ 聞き直し用の録音です。採点するには「📝 話して採点」を使ってください。</div>':'<div class="res">録音データが空でした。'+(R.merr?" 録音エラー: "+esc(R.merr)+"。":"")+'</div>');
   }else if(!R.typed){
     h+='<div class="res">声が文字として認識できませんでした。'+(R.err?" 認識エラー: "+esc(R.err)+"。":"")+(R.merr?" 録音エラー: "+esc(R.merr)+"。":"")+""+'</div>';
@@ -324,6 +326,7 @@ function simStart(){
   Rec.on=true;Rec.mode='sim';Rec.ready=true;Rec.said='';Rec.chunks=[];Rec.err='';Rec.merr='';Rec.t0=Date.now();
   m.ondataavailable=function(e){if(e.data&&e.data.size)Rec.chunks.push(e.data)};
   m.start(250);Rec.mr=m;R=null;Sim.rms=[];
+  if(!IOS&&SRC&&!DICT){try{var sr=new SRC();sr.lang='en-US';sr.continuous=true;sr.interimResults=true;sr.onresult=function(e){var t='';for(var k=0;k<e.results.length;k++)t+=e.results[k][0].transcript+' ';Rec.said=t};sr.onerror=function(e){Rec.err=e.error||'error'};sr.start();Rec.sr=sr}catch(e){Rec.sr=null}}
   try{
     var AC=window.AudioContext||window.webkitAudioContext;Sim.ctx=new AC();
     var src=Sim.ctx.createMediaStreamSource(Rec.stream);Sim.an=Sim.ctx.createAnalyser();Sim.an.fftSize=1024;src.connect(Sim.an);
@@ -349,7 +352,7 @@ function simBtns(){
   '<div class="note" id="msim">'+(con?'✅ 接続済み。追加の許可要求はしません。':'先にマイクを接続してください。')+'</div>'+
   '<div class="row"><button class="b p" id="sim1"'+((!con||busy)?' disabled':'')+'>▶🎙 同時練習を開始</button><button class="b" id="sim2"'+(simOn?'':' disabled')+'>⏹ 録音停止・自動評価</button></div>';
 }
-function simHtml(r){
+function simCard(r){
   var s=r.score;
   if(!s)return '<div class="res">録音が短すぎて評価できませんでした。もう一度お試しください。'+(r.merr?' 録音エラー: '+esc(r.merr)+'。':'')+'</div>';
   return '<div class="res"><div class="score">'+s.sc+'<small style="font-size:14px"> /100（練習スコア・参考）</small></div>'+
@@ -399,6 +402,45 @@ function plBind(){
   $('pres').onclick=function(){var r=PL.resume||{from:PL.pos,to:last,ls:null};plPlay(r.from,r.to,r.ls)};
   $('pstop').onclick=function(){plStop();PL.resume=null};
 }
+var FW=['a','an','the','of','in','on','at','to','for','and','or','but','my','your','his','her','our','their','its','is','are','was','were','be','been','am','do','does','did','i','you','he','she','it','we','they','that','this','with','as','by','from','than','so','will','would','can','could','not'];
+function pronHtml(model,said){
+  var words=model.split(/\s+/),cl=words.map(function(w){return w.toLowerCase().replace(/’/g,'').replace(/[^a-z]/g,'')});
+  var cat={th:[],rl:[],flap:[],fin:[],link:[]},flag=[],heard={},strong=[];
+  if(said)norm(said).forEach(function(x){heard[x]=1});
+  function clean(w){return w.replace(/[.,!?;:"“”]/g,'')}
+  words.forEach(function(w,k){
+    var c=cl[k],hit=false;if(!c){flag.push(false);return}
+    if(/th/.test(c)){cat.th.push(clean(w));hit=true}
+    if(/^[rl]|[bcdfgkpstvw][rl]/.test(c)){cat.rl.push(clean(w));hit=true}
+    if(/[aeiou]tt?(er|ers|y|ing|ed|le|ies)$/.test(c)){cat.flap.push(clean(w));hit=true}
+    if(/[td]$/.test(c)){cat.fin.push(clean(w));hit=true}
+    if(k>0&&cl[k-1]&&/[^aeiou]$/.test(cl[k-1])&&/^[aeiou]/.test(c)){cat.link.push(clean(words[k-1])+' '+clean(w));hit=true}
+    if(FW.indexOf(c)<0)strong.push(clean(w));
+    flag.push(hit);
+  });
+  var pts=[];
+  function add(a,t){if(a.length)pts.push('・'+t.replace('%',esc(a.slice(0,6).join(', '))))}
+  add(cat.th,'thの音（%）: 舌先を歯に軽く当てて、息を出す音と声を出す音を区別しましょう。');
+  add(cat.rl,'rとlの音（%）: rは舌をどこにも付けずに口の中で巻き、lは舌先を上の歯の裏に付けます。');
+  add(cat.flap,'Tの音（%）: 母音に挟まれた/t/は、米語で軽い[ɾ]になることがあります。すべてではありません。');
+  add(cat.fin,'語末の/t/・/d/（%）: 後ろの音とのつながりで、開放が弱くなる場合があります。必ず脱落するわけではありません。');
+  add(cat.link,'連結（%）: 子音で終わる語と母音で始まる語は、切らずに続けて発音します。');
+  pts.push('・強勢・リズム: 内容語（'+esc(strong.slice(0,8).join(', '))+'）を強く、機能語は弱く短く読みます。録音と模範音声を聞き比べましょう。');
+  var mk=words.map(function(w,k){var cls=(flag[k]?'hl':'')+((said&&cl[k]&&!heard[norm(w)[0]||''])?' w-ng':'');return '<span class="'+cls+'">'+esc(w)+'</span>'}).join(' ');
+  var h='<div class="step" style="font-weight:600;color:var(--tx)">発音の学習ポイント</div>';
+  h+='<div class="note">'+(said?'音声認識の結果も使っています。':'音素ごとの実測評価はできません。英文から抽出した練習候補を示します。')+'</div>';
+  if(said)h+='<div class="res"><div class="note" style="margin:0">認識結果（一致率 '+score(model,said).pct+'%）</div>'+esc(said)+'</div>';
+  h+='<div class="res" style="font-size:14px">学習ポイント（音声診断ではありません）<br>'+pts.join('<br>')+'</div>';
+  h+='<div class="step" style="font-weight:600;color:var(--tx)">改善箇所のマーキング（学習候補）</div><div class="res" style="line-height:2.1">'+mk+'</div>';
+  h+='<div class="note"><span class="hl">黄</span>は発音上の注意候補です。録音の発音誤りを検出したマークではありません。'+(said?' <span class="w-ng">赤</span>は音声認識で認識されなかった語です。':'')+'</div>';
+  return h;
+}
+function simHtml(r){
+  var h=simCard(r);if(!r.score)return h;
+  h+=pronHtml(SHp[i].en,r.text);
+  if(r.url)h+='<div class="note"><a href="'+r.url+'" download="shadowing'+(/mp4/.test(r.mime||'')?'.m4a':'.webm')+'">録音をダウンロード</a></div>';
+  return h;
+}
 /* ---- UI ---- */
 function goTab(n){if(Rec.on||Rec.busy)return;tab=n;R=null;if(!Rec.keep)relMic();render()}
 function recBtns(){
@@ -422,13 +464,11 @@ function render(){
     '<button class="b p big" id="play">▶ 音声を再生</button><div class="note" id="msg">音が出ない場合は、マナーモードを解除して音量を確認してください。</div>'+
     '<div class="row"><button class="b" id="tg">'+(hide?"👁 英文を表示":"🙈 英文を隠す")+'</button></div>'+
     plHtml()+simBtns()+'<div class="note" id="msg3"></div><div id="fb"></div>'+
-    '<div class="step">⑤ 単独で録音して聞き直す／音声認識で採点</div>'+recBtns()+
-    '<div class="step">⑥ 言えましたか？</div><div class="row"><button class="b" id="again">もう一度聞く</button><button class="b p" id="done">言えた！次へ</button></div></div>';
+    '<div class="step">⑤ 言えましたか？</div><div class="row"><button class="b" id="again">もう一度聞く</button><button class="b p" id="done">言えた！次へ</button></div></div>';
     v.querySelectorAll("[data-r]").forEach(function(b){b.onclick=function(){rate=parseFloat(b.dataset.r);if(!Rec.on&&!Rec.busy)render()}});
     $("play").onclick=function(){speak(s.en)};
     $("again").onclick=function(){speak(s.en)};
     $("tg").onclick=function(){hide=!hide;if(!Rec.on&&!Rec.busy)render()};
-    $("recA").onclick=function(){doRec("sh","audio")};$("recS").onclick=function(){doRec("sh","stt")};
     $("mcon").onclick=micConnect;$("mrel").onclick=micRelease;$("sim1").onclick=simStart;$("sim2").onclick=simStop;plBind();
     $("done").onclick=function(){if(Rec.on||Rec.busy)return;stats(true);i=(i+1)%SHp.length;rs.sh++;R=null;fbText="";render()};
   }else{
