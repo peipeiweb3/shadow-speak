@@ -1,0 +1,26 @@
+name: Update sentences
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 18 * * 0'   # 毎週月曜 3:00（日本時間）に更新
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build sentences.json
+        run: node scripts/build-sentences.mjs
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add sentences.json
+          git diff --cached --quiet || (git commit -m "Update sentences" && git push)
